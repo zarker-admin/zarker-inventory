@@ -1069,6 +1069,7 @@ function saveRecord(){
    savedAt:new Date().toISOString(),
    rows:JSON.parse(JSON.stringify(cur.rows))
  };
+ carryChinaNotes(newRec,state.savedRecords);
  state.savedRecords.push(newRec);state.savedCurrent=state.savedRecords.length-1;saveLocal();renderRecordView();
  alert(&#x27;중국발주 기록에 저장했습니다.&#x27;);
  if(parent&amp;&amp;parent.showChinaPanel)parent.showChinaPanel(&#x27;records&#x27;);else setChinaView(&#x27;records&#x27;);
@@ -1092,7 +1093,33 @@ function renderHistory(){
  if(!state.savedRecords.length){box.innerHTML=&#x27;&lt;div class=&quot;emptyState&quot;&gt;저장된 중국발주 기록이 없습니다.&lt;/div&gt;&#x27;;return}
  if(!state.savedRecords[state.savedCurrent])state.savedCurrent=state.savedRecords.length-1;
  const options=state.savedRecords.map((r,i)=&gt;({r,i})).sort((a,b)=&gt;new Date(b.r.savedAt||0)-new Date(a.r.savedAt||0)).map(x=&gt;`&lt;option value=&quot;${x.i}&quot; ${x.i===state.savedCurrent?&#x27;selected&#x27;:&#x27;&#x27;}&gt;${escapeHtml(x.r.title)}${x.r.savedAt?&#x27; · &#x27;+new Date(x.r.savedAt).toLocaleDateString(&#x27;ko-KR&#x27;):&#x27;&#x27;}&lt;/option&gt;`).join(&#x27;&#x27;);
- box.innerHTML=`&lt;div class=&quot;recordPicker&quot;&gt;&lt;select id=&quot;savedSelect&quot; aria-label=&quot;발주기록 선택&quot; onchange=&quot;selectSaved(Number(this.value))&quot;&gt;${options}&lt;/select&gt;&lt;button class=&quot;btn active&quot; onclick=&quot;saveSavedEdits()&quot;&gt;수정 내용 저장&lt;/button&gt;&lt;button class=&quot;btn green&quot; onclick=&quot;exportSavedExcel()&quot;&gt;선택 기록 엑셀 다운로드&lt;/button&gt;&lt;button class=&quot;btn red&quot; onclick=&quot;deleteSaved()&quot;&gt;선택 기록 삭제&lt;/button&gt;&lt;span class=&quot;recordCount&quot;&gt;저장 기록 ${state.savedRecords.length}건&lt;/span&gt;&lt;/div&gt;`;
+ box.innerHTML=`&lt;div class=&quot;recordPicker&quot;&gt;&lt;select id=&quot;savedSelect&quot; aria-label=&quot;발주기록 선택&quot; onchange=&quot;selectSaved(Number(this.value))&quot;&gt;${options}&lt;/select&gt;&lt;button class=&quot;btn active&quot; onclick=&quot;saveSavedEdits()&quot;&gt;수정 내용 저장&lt;/button&gt;&lt;button class=&quot;btn&quot; onclick=&quot;importPreviousChinaNotes()&quot;&gt;전월 비고 가져오기&lt;/button&gt;&lt;button class=&quot;btn green&quot; onclick=&quot;exportSavedExcel()&quot;&gt;선택 기록 엑셀 다운로드&lt;/button&gt;&lt;button class=&quot;btn red&quot; onclick=&quot;deleteSaved()&quot;&gt;선택 기록 삭제&lt;/button&gt;&lt;span class=&quot;recordCount&quot;&gt;저장 기록 ${state.savedRecords.length}건&lt;/span&gt;&lt;/div&gt;`;
+}
+function chinaRecordMonth(rec){
+ const m=String(rec.title||&#x27;&#x27;).match(/(?:^|[^\d])(20\d{2}|\d{2})[.\-/년]\s*(0?[1-9]|1[0-2])(?=\s*(?:월|[^\d]|$))/);
+ if(m)return (+m[1]+(m[1].length===2?2000:0))*12+(+m[2]-1);
+ const d=new Date(Date.parse(rec.savedAt)+32400000);return d.getUTCFullYear()*12+d.getUTCMonth();
+}
+function carryChinaNotes(rec,records){
+ const month=chinaRecordMonth(rec),prev=records.filter(r=&gt;r!==rec&amp;&amp;chinaRecordMonth(r)===month-1).sort((a,b)=&gt;Date.parse(b.savedAt)-Date.parse(a.savedAt))[0];
+ if(!prev)return null;
+ const key=r=&gt;JSON.stringify([r.group,r.name].map(v=&gt;String(v??&#x27;&#x27;).normalize(&#x27;NFC&#x27;).trim().replace(/\s+/g,&#x27; &#x27;).toUpperCase()));
+ const notes=new Map();
+ for(const r of prev.rows){const k=key(r);notes.set(k,notes.has(k)?null:r)}
+ let count=0;
+ for(const r of rec.rows){
+  const p=notes.get(key(r));
+  if(String(r.note??&#x27;&#x27;).trim()||!String(p?.note??&#x27;&#x27;).trim())continue;
+  r.note=p.note;r.noteColor=p.noteColor;r.noteBold=p.noteBold;count++;
+ }
+ return count;
+}
+function importPreviousChinaNotes(){
+ const rec=state.savedRecords[state.savedCurrent];if(!rec)return;
+ const n=carryChinaNotes(rec,state.savedRecords);
+ if(n===null)return alert(&#x27;전월에 저장된 발주기록이 없습니다.&#x27;);
+ if(!n)return alert(&#x27;가져올 비고가 없습니다. 이미 입력된 비고는 유지됩니다.&#x27;);
+ rec.updatedAt=new Date().toISOString();flushLocalSave();renderRecordView();alert(&#x27;전월 비고 &#x27;+n+&#x27;건을 가져와 저장했습니다.&#x27;);
 }
 function selectSaved(i){state.savedCurrent=i;saveLocal();renderRecordView()}
 function editSavedRow(i,k,v){const rec=state.savedRecords[state.savedCurrent];if(!rec||!rec.rows[i])return;rec.rows[i][k]=k===&#x27;orderQty&#x27;?numValue(v):v;scheduleLocalSave()}
@@ -1107,13 +1134,6 @@ function toggleSavedNoteBold(){const r=requireSavedNote();if(!r)return;r.noteBol
 function toggleSavedColorPalette(){document.getElementById(&#x27;savedColorPalette&#x27;)?.classList.toggle(&#x27;open&#x27;)}
 function applySavedNoteColor(color){const r=requireSavedNote();if(!r)return;r.noteColor=color;syncSavedNoteStyle(activeSavedNoteIndex,r);scheduleLocalSave();document.getElementById(&#x27;savedColorPalette&#x27;)?.classList.remove(&#x27;open&#x27;)}
 function saveSavedEdits(){const rec=state.savedRecords[state.savedCurrent];if(!rec)return;rec.updatedAt=new Date().toISOString();flushLocalSave();renderRecordView();alert(&#x27;발주수량과 비고 수정 내용을 저장했습니다. 다른 컴퓨터에서도 확인할 수 있도록 동기화를 시작했습니다.&#x27;)}
-function setTemplateCell(ws,address,value,styleSource){
- const old=ws[address]||{},src=styleSource&amp;&amp;ws[styleSource]||{};
- const cell={...old};delete cell.w;delete cell.f;delete cell.F;
- if(cell.s==null&amp;&amp;src.s!=null)cell.s=src.s;if(cell.z==null&amp;&amp;src.z!=null)cell.z=src.z;
- if(typeof value===&#x27;number&#x27;&amp;&amp;Number.isFinite(value)){cell.t=&#x27;n&#x27;;cell.v=value}else{cell.t=&#x27;s&#x27;;cell.v=String(value??&#x27;&#x27;)}
- ws[address]=cell;
-}
 async function exportSavedExcel(){
  const rec=state.savedRecords[state.savedCurrent];if(!rec)return alert(&#x27;다운로드할 발주기록을 선택해 주세요.&#x27;);
  if(typeof XLSX===&#x27;undefined&#x27;)return alert(&#x27;엑셀 기능을 불러오지 못했습니다. 인터넷 연결 후 다시 열어 주세요.&#x27;);
@@ -1126,14 +1146,52 @@ async function exportSavedExcel(){
  let lastGroup=&#x27;&#x27;;rec.rows.forEach(r=&gt;{const c=calc(r,rec),group=r.group===lastGroup?&#x27;&#x27;:r.group;lastGroup=r.group;data.push([group,r.name,Number(r.sales)||0,Math.round(c.avg),Number(r.stock)||0,Math.round(c.forecast),c.avg?Math.round(c.spare):&#x27;-&#x27;,numValue(r.orderQty),r.note||&#x27;&#x27;])});
  try{
   const response=await fetch(&#x27;./china-order-template.xlsx?v=1&#x27;,{cache:&#x27;no-store&#x27;});if(!response.ok)throw new Error(&#x27;template&#x27;);
-  const wb=XLSX.read(await response.arrayBuffer(),{type:&#x27;array&#x27;,cellStyles:true,bookFiles:true}),ws=wb.Sheets[wb.SheetNames[0]],templateEnd=XLSX.utils.decode_range(ws[&#x27;!ref&#x27;]||&#x27;A1:I124&#x27;).e.r+1;
-  for(let row=1;row&lt;=Math.max(templateEnd,data.length);row++)for(let col=0;col&lt;9;col++){const a=XLSX.utils.encode_cell({r:row-1,c:col}),cell=ws[a];if(cell){delete cell.v;delete cell.w;delete cell.f;delete cell.F;delete cell.t}}
-  data.forEach((row,ri)=&gt;row.forEach((value,ci)=&gt;{const address=XLSX.utils.encode_cell({r:ri,c:ci}),styleRow=Math.min(Math.max(ri+1,9),templateEnd),styleSource=XLSX.utils.encode_cell({r:styleRow-1,c:ci});setTemplateCell(ws,address,value,styleSource)}));
-  const endRow=data.length;ws[&#x27;!ref&#x27;]=&#x27;A1:I&#x27;+endRow;ws[&#x27;!autofilter&#x27;]={ref:&#x27;A8:I&#x27;+endRow};ws[&#x27;!merges&#x27;]=[XLSX.utils.decode_range(&#x27;A1:I1&#x27;)];
-  let blockStart=9,blockGroup=rec.rows[0]?.group||&#x27;&#x27;;
-  for(let i=1;i&lt;=rec.rows.length;i++){const g=rec.rows[i]?.group||&#x27;&#x27;;if(i===rec.rows.length||g!==blockGroup){const from=blockStart,to=8+i;if(to&gt;from)ws[&#x27;!merges&#x27;].push(XLSX.utils.decode_range(`A${from}:A${to}`));if(blockGroup===&#x27;커플락&#x27;&amp;&amp;to&gt;from)ws[&#x27;!merges&#x27;].push(XLSX.utils.decode_range(`I${from}:I${to}`));blockStart=9+i;blockGroup=g}}
+  const zip=XLSX.CFB.read(new Uint8Array(await response.arrayBuffer()),{type:&#x27;array&#x27;});
+  const sheetPath=&#x27;xl/worksheets/sheet1.xml&#x27;;
+  const xml=XLSX.CFB.find(zip,sheetPath);
+  const dec=new TextDecoder(),encoder=new TextEncoder();
+  const doc=new DOMParser().parseFromString(dec.decode(xml.content),&#x27;application/xml&#x27;);
+  const ns=doc.documentElement.namespaceURI, find=name=&gt;doc.getElementsByTagNameNS(ns,name)[0];
+  const make=name=&gt;doc.createElementNS(ns,name);
+  const sheet=find(&#x27;sheetData&#x27;), oldRows=[...sheet.children], byRow=new Map(oldRows.map(r=&gt;[+r.getAttribute(&#x27;r&#x27;),r]));
+  const styles=r=&gt;new Map([...(r?.children||[])].map(c=&gt;[c.getAttribute(&#x27;r&#x27;).replace(/\d/g,&#x27;&#x27;),c.getAttribute(&#x27;s&#x27;)]));
+  sheet.replaceChildren();
+  data.forEach((values,i)=&gt;{
+   const num=i+1,source=byRow.get(num)||oldRows.at(-1),row=source.cloneNode(false),style=styles(source);
+   row.setAttribute(&#x27;r&#x27;,num);row.removeAttribute(&#x27;spans&#x27;);
+   values.forEach((value,j)=&gt;{
+    const col=String.fromCharCode(65+j),c=make(&#x27;c&#x27;);c.setAttribute(&#x27;r&#x27;,col+num);
+    if(style.get(col)!=null)c.setAttribute(&#x27;s&#x27;,style.get(col));
+    if(typeof value===&#x27;number&#x27;&amp;&amp;Number.isFinite(value)){
+     const v=make(&#x27;v&#x27;);v.textContent=value;c.append(v);
+    }else{
+     c.setAttribute(&#x27;t&#x27;,&#x27;inlineStr&#x27;);const is=make(&#x27;is&#x27;),t=make(&#x27;t&#x27;);
+     t.setAttributeNS(&#x27;http://www.w3.org/XML/1998/namespace&#x27;,&#x27;xml:space&#x27;,&#x27;preserve&#x27;);
+     t.textContent=String(value??&#x27;&#x27;).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,&#x27;&#x27;);is.append(t);c.append(is);
+    }
+    row.append(c);
+   });
+   sheet.append(row);
+  });
+  const endRow=Math.max(9,data.length);
+  find(&#x27;dimension&#x27;).setAttribute(&#x27;ref&#x27;,&#x27;A1:I&#x27;+endRow);find(&#x27;autoFilter&#x27;).setAttribute(&#x27;ref&#x27;,&#x27;A8:I&#x27;+endRow);
+  const merges=find(&#x27;mergeCells&#x27;);merges.replaceChildren();
+  const addMerge=ref=&gt;{const e=make(&#x27;mergeCell&#x27;);e.setAttribute(&#x27;ref&#x27;,ref);merges.append(e)};
+  addMerge(&#x27;A1:I1&#x27;);
+  for(let i=0;i&lt;rec.rows.length;){
+   let j=i+1;while(j&lt;rec.rows.length&amp;&amp;rec.rows[j].group===rec.rows[i].group)j++;
+   if(j&gt;i+1)addMerge(&#x27;A&#x27;+(i+9)+&#x27;:A&#x27;+(j+8));i=j;
+  }
+  merges.setAttribute(&#x27;count&#x27;,merges.children.length);
+  for(const e of doc.getElementsByTagNameNS(ns,&#x27;conditionalFormatting&#x27;)){
+   const col=e.getAttribute(&#x27;sqref&#x27;)[0];if(col===&#x27;F&#x27;||col===&#x27;G&#x27;)e.setAttribute(&#x27;sqref&#x27;,col+&#x27;9:&#x27;+col+endRow);
+  }
+  const shared=XLSX.CFB.find(zip,&#x27;xl/sharedStrings.xml&#x27;);
+  if(shared){shared.content=encoder.encode(&#x27;&lt;sst xmlns=&quot;&#x27;+ns+&#x27;&quot; count=&quot;0&quot; uniqueCount=&quot;0&quot;/&gt;&#x27;);shared.size=shared.content.length}
+  xml.content=encoder.encode(new XMLSerializer().serializeToString(doc));xml.size=xml.content.length;
   const safe=String(rec.title||&#x27;중국발주기록&#x27;).replace(/[^0-9A-Za-z가-힣._-]+/g,&#x27;_&#x27;);
-  XLSX.writeFile(wb,safe+&#x27;.xlsx&#x27;,{cellStyles:true,compression:true});
+  const url=URL.createObjectURL(new Blob([XLSX.CFB.write(zip,{type:&#x27;array&#x27;,fileType:&#x27;zip&#x27;,compression:true})],{type:&#x27;application/vnd.openxmlformats-officedocument.spreadsheetml.sheet&#x27;}));
+  const a=document.createElement(&#x27;a&#x27;);a.href=url;a.download=safe+&#x27;.xlsx&#x27;;a.click();setTimeout(()=&gt;URL.revokeObjectURL(url),1000);
  }catch(e){console.error(e);alert(&#x27;엑셀 양식 파일을 불러오지 못했습니다. index.html, service-worker.js, china-order-template.xlsx 세 파일을 함께 업로드해 주세요.&#x27;)}
 }
 function deleteSaved(){
@@ -1570,10 +1628,8 @@ function amazonFullYearAmounts(items,current){
 function attachAmazonAmounts(amounts){
  const legend=document.getElementById('historyLegend');
  const button=document.createElement('button');
- button.type='button';button.textContent='매출 보기';button.className='amount-open';
- const title=legend.closest('.card').querySelector('.chart-title');
- const heading=document.createElement('div');heading.className='historyHeading';
- title.before(heading);heading.append(title,button);
+ button.type='button';button.textContent='매출 금액 보기';button.className='amount-open';
+ legend.after(button);
  const modal=document.createElement('dialog');
  modal.className='amount-dialog';modal.setAttribute('aria-labelledby','amount-title');
  modal.innerHTML='<header><h2 id="amount-title"></h2><form method="dialog"><button>닫기</button></form></header><div class="amount-modes"><button type="button">월별 매출</button> <button type="button">누적 매출</button></div><p>단위: 원 · 자료가 없는 달은 빈칸</p><div class="amount-scroll"><table></table></div>';
@@ -1604,9 +1660,9 @@ function renderAmazonData(data,title,fileName,kind='cumulative'){
  html=html.replace(/const D=.*?;const won=/s,'const D='+JSON.stringify(data)+';const won=');
  html=html.replace(/<header class=\"hero\">([\s\S]*?<h1>[\s\S]*?<\/h1>)<p>[\s\S]*?<\/p><div class=\"basis\">[\s\S]*?<\/div>/,'<header class=\"hero\">$1<p>'+data.history[0].year+'년부터 모든 연도를 동일한 '+period+' 누계로 비교했습니다.</p><div class=\"basis\">금액 단위: 원화 · '+data.history[0].year+'~'+m.current+'년 모두 '+period+' 동일 기간 누계 · 원자료 최종일 '+m.lastDate+'</div>');
  html=html.replace('연도별 아마존 매출 추이','연도별 월 누적 매출 비교');
- html=html.replace('</style>','.historyHeading{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:16px}.historyHeading .chart-title{margin:0}.historyHeading .amount-open{flex-shrink:0;font-size:12px;white-space:nowrap}.historyLegend{align-items:center;gap:12px;flex-wrap:wrap}.historyLegend button{appearance:none;border:1px solid transparent;background:transparent;color:var(--muted);border-radius:999px;padding:7px 10px;font:inherit;font-weight:700;cursor:pointer;transition:.18s ease}.historyLegend button:hover{background:#f3f6fb;border-color:#dbe3ee}.historyLegend button.active{background:#eef4ff;border-color:#9db8ee;color:#173f91;box-shadow:0 2px 7px rgba(45,91,209,.12)}.historyLegend button.dim{opacity:.35}.historyLegend button i{vertical-align:-1px}.historyLegend .allToggle{color:#334155}.historyTotal{display:flex;justify-content:flex-start;align-items:center;gap:9px;min-height:0;margin:14px 0 0;padding:0;border:0;border-radius:12px;background:transparent;color:#52627a;font-size:13px}.historyTotal strong{color:#0b4d91;font-size:21px}.historyTotal.selected{padding:10px 18px;border:1px solid;min-height:48px;border-color:#9db8ee;background:#eef4ff;color:#173f91;box-shadow:0 3px 12px rgba(45,91,209,.10)}@media(max-width:700px){.historyLegend button{padding:6px 8px;font-size:11px}.historyTotal{flex-direction:column;gap:3px;text-align:center}.historyTotal strong{font-size:18px}}</style>');
+ html=html.replace('</style>','.historyLegend{align-items:center}.historyLegend button{appearance:none;border:1px solid transparent;background:transparent;color:var(--muted);border-radius:999px;padding:7px 10px;font:inherit;font-weight:700;cursor:pointer;transition:.18s ease}.historyLegend button:hover{background:#f3f6fb;border-color:#dbe3ee}.historyLegend button.active{background:#eef4ff;border-color:#9db8ee;color:#173f91;box-shadow:0 2px 7px rgba(45,91,209,.12)}.historyLegend button.dim{opacity:.35}.historyLegend button i{vertical-align:-1px}.historyLegend .allToggle{color:#334155}.historyTotal{display:flex;justify-content:center;align-items:center;gap:9px;min-height:50px;margin:10px auto 0;padding:10px 18px;border:1px solid #dbe5f1;border-radius:12px;background:#f8fbff;color:#52627a;font-size:13px}.historyTotal strong{color:#0b4d91;font-size:21px}.historyTotal.selected{border-color:#9db8ee;background:#eef4ff;color:#173f91;box-shadow:0 3px 12px rgba(45,91,209,.10)}@media(max-width:700px){.historyLegend button{padding:6px 8px;font-size:11px}.historyTotal{flex-direction:column;gap:3px;text-align:center}.historyTotal strong{font-size:18px}}</style>');
  html=html.replace('<div class="chart" id="history"></div>','<div class="chart" id="history"></div><div class="legend historyLegend" id="historyLegend"></div><div class="historyTotal" id="historyTotal"></div>');
- html=html.replace("line('history',D.history,['value'],d=>d.year+(d.partial?'*':''),['#2d5bd1'],'연도별 아마존 매출');","const historyColors=['#2d5bd1','#d38713','#12815a','#8a4fb5','#e34f5f','#00a7b5'];const historyYears=Array.isArray(D.historyYears)&&D.historyYears.length?D.historyYears:D.history.map(x=>Number(x.year)).filter(Boolean);const historyMonthly=Array.isArray(D.historyMonthly)&&D.historyMonthly.length?D.historyMonthly:null;const historyPeriod=D._meta&&D._meta.periodText?D._meta.periodText:'선택 기간';const historyIsSingleMonth=!!(historyMonthly&&historyMonthly.length===1);let historySelected=null;function historyValue(y){const row=D.history.find(x=>Number(x.year)===Number(y));return row?Number(row.value)||0:0}function historyTip(d,k,i){const year=k.slice(1),previous=i>0?Number(historyMonthly[i-1][k])||0:0,monthValue=d['m'+year]!==undefined?Number(d['m'+year])||0:(Number(d[k])||0)-previous;return year+'년 '+d.m+'월 · 단월 '+won(monthValue)+' · 누적 '+won(Number(d[k])||0)}function drawHistory(selected){const years=selected===null?historyYears:[selected];const colors=years.map(y=>historyColors[Math.max(0,historyYears.indexOf(y))%historyColors.length]);if(historyMonthly){line('history',historyMonthly,years.map(y=>'y'+y),d=>d.m+'월',colors,historyIsSingleMonth?'연도별 해당 월 매출 비교':'연도별 월 누적 매출 비교',historyTip)}else{const rows=D.history.filter(x=>selected===null||Number(x.year)===Number(selected));line('history',rows,['value'],d=>d.year+(d.partial?'*':''),[colors[0]||historyColors[0]],'연도별 아마존 매출')}const legend=document.getElementById('historyLegend');legend.innerHTML='<button type=\"button\" class=\"allToggle '+(selected===null?'active':'')+'\" data-year=\"all\">전체</button>'+historyYears.map((y,i)=>'<button type=\"button\" class=\"'+(selected===y?'active':selected!==null?'dim':'')+'\" data-year=\"'+y+'\"><i style=\"background:'+historyColors[i%historyColors.length]+'\"></i>'+y+'년</button>').join('');const total=document.getElementById('historyTotal');if(selected===null){total.className='historyTotal';total.innerHTML='<span>누적 매출 또는 해당 월 매출은 원하는 연도를 클릭하면 확인할 수 있습니다.</span>'}else{total.className='historyTotal selected';total.innerHTML='<span>'+selected+'년 '+historyPeriod+(historyIsSingleMonth?' 매출':' 누적 총매출')+'</span><strong>'+won(historyValue(selected))+'</strong>'}legend.querySelectorAll('[data-year]').forEach(button=>button.onclick=()=>{const value=button.dataset.year==='all'?null:Number(button.dataset.year);drawHistory(value===historySelected?null:value)});historySelected=selected}drawHistory(null);");
+ html=html.replace("line('history',D.history,['value'],d=>d.year+(d.partial?'*':''),['#2d5bd1'],'연도별 아마존 매출');","const historyColors=['#2d5bd1','#d38713','#12815a','#8a4fb5','#e34f5f','#00a7b5'];const historyYears=Array.isArray(D.historyYears)&&D.historyYears.length?D.historyYears:D.history.map(x=>Number(x.year)).filter(Boolean);const historyMonthly=Array.isArray(D.historyMonthly)&&D.historyMonthly.length?D.historyMonthly:null;const historyPeriod=D._meta&&D._meta.periodText?D._meta.periodText:'선택 기간';const historyIsSingleMonth=!!(historyMonthly&&historyMonthly.length===1);let historySelected=null;function historyValue(y){const row=D.history.find(x=>Number(x.year)===Number(y));return row?Number(row.value)||0:0}function historyTip(d,k,i){const year=k.slice(1),previous=i>0?Number(historyMonthly[i-1][k])||0:0,monthValue=d['m'+year]!==undefined?Number(d['m'+year])||0:(Number(d[k])||0)-previous;return year+'년 '+d.m+'월 · 단월 '+won(monthValue)+' · 누적 '+won(Number(d[k])||0)}function drawHistory(selected){const years=selected===null?historyYears:[selected];const colors=years.map(y=>historyColors[Math.max(0,historyYears.indexOf(y))%historyColors.length]);if(historyMonthly){line('history',historyMonthly,years.map(y=>'y'+y),d=>d.m+'월',colors,historyIsSingleMonth?'연도별 해당 월 매출 비교':'연도별 월 누적 매출 비교',historyTip)}else{const rows=D.history.filter(x=>selected===null||Number(x.year)===Number(selected));line('history',rows,['value'],d=>d.year+(d.partial?'*':''),[colors[0]||historyColors[0]],'연도별 아마존 매출')}const legend=document.getElementById('historyLegend');legend.innerHTML='<button type=\"button\" class=\"allToggle '+(selected===null?'active':'')+'\" data-year=\"all\">전체 보기</button>'+historyYears.map((y,i)=>'<button type=\"button\" class=\"'+(selected===y?'active':selected!==null?'dim':'')+'\" data-year=\"'+y+'\"><i style=\"background:'+historyColors[i%historyColors.length]+'\"></i>'+y+'년</button>').join('');const total=document.getElementById('historyTotal');if(selected===null){total.className='historyTotal';total.innerHTML='<span>누적 매출 또는 해당 월 매출은 원하는 연도를 클릭하면 확인할 수 있습니다.</span>'}else{total.className='historyTotal selected';total.innerHTML='<span>'+selected+'년 '+historyPeriod+(historyIsSingleMonth?' 매출':' 누적 총매출')+'</span><strong>'+won(historyValue(selected))+'</strong>'}legend.querySelectorAll('[data-year]').forEach(button=>button.onclick=()=>{const value=button.dataset.year==='all'?null:Number(button.dataset.year);drawHistory(value===historySelected?null:value)});historySelected=selected}drawHistory(null);");
  html=html.replace('<li><strong>'+m.current+'년*</strong><span>'+period+' 누계이므로 연간 증감률은 표시하지 않았습니다.</span></li>','<li><strong>동일 기간 비교</strong><span>모든 연도를 '+period+' 누계 기준으로 맞춰 비교했습니다.</span></li>');
  html=html.replace('class=\"value good\">+${sh(D.diff)}원','class=\"value ${D.diff<0?\"bad\":\"good\"}\">${D.diff<0?\"\":\"+\"}${sh(D.diff)}원');
  html=html.replace('class=\"delta good\">전년 동기 대비 ${pct(D.rate)}','class=\"delta ${D.rate<0?\"bad\":\"good\"}\">전년 동기 대비 ${pct(D.rate)}');
@@ -1742,7 +1798,7 @@ setInterval(()=>{
 },1200);
 </script>
 <script>
-if('serviceWorker' in navigator&&location.protocol.startsWith('http'))window.addEventListener('load',()=>navigator.serviceWorker.register('./service-worker.js?v=70-amazon-sales-button-layout').catch(()=>{}));
+if('serviceWorker' in navigator&&location.protocol.startsWith('http'))window.addEventListener('load',()=>navigator.serviceWorker.register('./service-worker.js?v=70-china-notes-excel').catch(()=>{}));
 </script>
 </body>
 </html>

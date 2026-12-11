@@ -1,4 +1,4 @@
-const CACHE_NAME='zarker-work-v70-amazon-sales-button-layout';
+const CACHE_NAME='zarker-work-v70-china-notes-excel';
 const APP_SHELL=['./','./index.html','./manifest.webmanifest','./china-order-template.xlsx'];
 
 self.addEventListener('install',event=>{
