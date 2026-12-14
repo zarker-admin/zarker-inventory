@@ -1,4 +1,4 @@
-const CACHE_NAME='zarker-work-v71-coupang-subtotals';
+const CACHE_NAME='zarker-work-v72-coupang-subtotal-style';
 const APP_SHELL=['./','./index.html','./manifest.webmanifest','./china-order-template.xlsx'];
 
 self.addEventListener('install',event=>{
